@@ -19,6 +19,7 @@ const state = {
     status: "",
     eventType: "",
   },
+  selectedIds: new Set(),
 };
 
 const claimForm = document.querySelector("#claimForm");
@@ -30,6 +31,13 @@ const template = document.querySelector("#claimTemplate");
 const clearFiltersBtn = document.querySelector("#clearFiltersBtn");
 const summaryScope = document.querySelector("#summaryScope");
 const summaryScopeText = document.querySelector("#summaryScopeText");
+const batchBar = document.querySelector("#batchBar");
+const selectAllCheckbox = document.querySelector("#selectAllCheckbox");
+const selectedCountEl = document.querySelector("#selectedCount");
+const batchStatus = document.querySelector("#batchStatus");
+const batchApprovedAmount = document.querySelector("#batchApprovedAmount");
+const batchHandlerNote = document.querySelector("#batchHandlerNote");
+const batchResolveBtn = document.querySelector("#batchResolveBtn");
 
 claimForm.addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -82,7 +90,36 @@ clearFiltersBtn.addEventListener("click", () => {
   statusFilter.value = "";
   eventFilter.value = "";
   syncFiltersToURL();
+  state.selectedIds.clear();
   applyFiltersAndRender();
+});
+
+selectAllCheckbox.addEventListener("change", () => {
+  const checked = selectAllCheckbox.checked;
+  state.claims.forEach((claim) => {
+    if (claim && claim.id) {
+      if (checked) {
+        state.selectedIds.add(String(claim.id));
+      } else {
+        state.selectedIds.delete(String(claim.id));
+      }
+    }
+  });
+  renderClaims();
+  updateBatchBar();
+});
+
+batchResolveBtn.addEventListener("click", () => {
+  batchResolve();
+});
+
+batchStatus.addEventListener("change", () => {
+  const isApproved = batchStatus.value === "approved";
+  batchApprovedAmount.disabled = !isApproved;
+  batchApprovedAmount.required = isApproved;
+  if (!isApproved) {
+    batchApprovedAmount.value = "";
+  }
 });
 
 window.addEventListener("popstate", () => {
@@ -128,6 +165,7 @@ function applyFiltersAndRender() {
   renderClaims();
   renderSummary();
   renderSummaryScope();
+  updateBatchBar();
 }
 
 function renderSummaryScope() {
@@ -155,9 +193,113 @@ async function loadClaims() {
       throw new Error(result.error || "读取失败");
     }
     state.allClaims = result;
+    const validIds = new Set(state.allClaims.map((c) => String(c?.id ?? "")));
+    const existingIds = Array.from(state.selectedIds);
+    state.selectedIds = new Set(existingIds.filter((id) => validIds.has(id)));
     applyFiltersAndRender();
   } catch (error) {
     claimList.innerHTML = `<div class="empty">${escapeHTML(error.message)}</div>`;
+  }
+}
+
+function updateBatchBar() {
+  const visibleCount = state.claims.length;
+  const visiblePendingCount = state.claims.filter(
+    (c) => (String(c?.status ?? "pending").trim() || "pending") === "pending"
+  ).length;
+  const selectedVisibleCount = state.claims.filter(
+    (c) => state.selectedIds.has(String(c?.id ?? ""))
+  ).length;
+
+  if (visibleCount === 0) {
+    batchBar.hidden = true;
+    return;
+  }
+  batchBar.hidden = false;
+
+  selectAllCheckbox.checked = visibleCount > 0 && selectedVisibleCount === visibleCount;
+  selectAllCheckbox.indeterminate = selectedVisibleCount > 0 && selectedVisibleCount < visibleCount;
+
+  selectedCountEl.textContent = String(state.selectedIds.size);
+
+  const hasPendingSelected = state.claims.some(
+    (c) =>
+      state.selectedIds.has(String(c?.id ?? "")) &&
+      (String(c?.status ?? "pending").trim() || "pending") === "pending"
+  );
+  batchResolveBtn.disabled = state.selectedIds.size === 0 || !hasPendingSelected;
+}
+
+async function batchResolve() {
+  if (state.selectedIds.size === 0) {
+    setMessage("请先选择要处理的赔付申请。", "error");
+    return;
+  }
+
+  const status = batchStatus.value;
+  const handlerNote = batchHandlerNote.value.trim();
+  if (!handlerNote) {
+    setMessage("请填写统一处理说明。", "error");
+    return;
+  }
+
+  const isApproved = status === "approved";
+  let approvedAmount = 0;
+  if (isApproved) {
+    approvedAmount = Number(batchApprovedAmount.value);
+    if (!Number.isFinite(approvedAmount) || approvedAmount <= 0) {
+      setMessage("请填写有效的统一赔付金额。", "error");
+      return;
+    }
+  }
+
+  const items = Array.from(state.selectedIds)
+    .map((id) => {
+      const claim = state.allClaims.find((c) => String(c?.id ?? "") === id);
+      if (!claim) return null;
+      const claimStatus = String(claim.status ?? "pending").trim() || "pending";
+      if (claimStatus !== "pending") return null;
+      return {
+        id,
+        status,
+        approvedAmount: isApproved ? approvedAmount : 0,
+      };
+    })
+    .filter(Boolean);
+
+  if (items.length === 0) {
+    setMessage("所选申请中没有待处理状态的记录。", "error");
+    return;
+  }
+
+  batchResolveBtn.disabled = true;
+  setMessage("正在批量处理...", "");
+
+  try {
+    const response = await fetch("/api/claims/batch-resolve", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        items,
+        status,
+        approvedAmount,
+        handlerNote,
+      }),
+    });
+    const result = await response.json();
+    if (!response.ok) {
+      throw new Error(result.error || "批量处理失败");
+    }
+
+    setMessage(`批量处理完成：成功 ${result.updated} 条，失败 ${result.failed} 条。`, "success");
+    batchHandlerNote.value = "";
+    batchApprovedAmount.value = "";
+    state.selectedIds.clear();
+    await loadClaims();
+  } catch (error) {
+    setMessage(error.message, "error");
+  } finally {
+    batchResolveBtn.disabled = false;
   }
 }
 
@@ -175,6 +317,7 @@ function renderClaims() {
 
   state.claims.forEach((claim) => {
     const node = template.content.firstElementChild.cloneNode(true);
+    const claimId = String(claim?.id ?? "");
     const shipmentNo = String(claim?.shipmentNo ?? "N/A").trim() || "N/A";
     const storeName = String(claim?.storeName ?? "N/A").trim() || "N/A";
     const rawEventType = String(claim?.eventType ?? "temperature").trim() || "temperature";
@@ -191,6 +334,20 @@ function renderClaims() {
     const approvedAmount = Number.isFinite(Number(approvedAmountRaw)) ? Number(approvedAmountRaw) : 0;
     const handlerNote = String(claim?.handlerNote ?? "").trim();
     const createdAt = String(claim?.createdAt ?? "");
+
+    const checkbox = node.querySelector(".claim-checkbox");
+    if (checkbox) {
+      checkbox.dataset.claimId = claimId;
+      checkbox.checked = state.selectedIds.has(claimId);
+      checkbox.addEventListener("change", (e) => {
+        if (e.target.checked) {
+          state.selectedIds.add(claimId);
+        } else {
+          state.selectedIds.delete(claimId);
+        }
+        updateBatchBar();
+      });
+    }
 
     node.querySelector("h3").textContent = `${shipmentNo} · ${storeName}`;
     node.querySelector(".meta").textContent = `${eventLabels[eventType] || eventType} · ${contactName} · ${formatTime(createdAt)}`;

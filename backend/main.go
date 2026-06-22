@@ -63,6 +63,25 @@ type resolveClaimRequest struct {
 	HandlerNote    string  `json:"handlerNote"`
 }
 
+type batchResolveItem struct {
+	ID             string  `json:"id"`
+	Status         string  `json:"status"`
+	ApprovedAmount float64 `json:"approvedAmount"`
+}
+
+type batchResolveRequest struct {
+	Items          []batchResolveItem `json:"items"`
+	HandlerNote    string             `json:"handlerNote"`
+	Status         string             `json:"status"`
+	ApprovedAmount float64            `json:"approvedAmount"`
+}
+
+type batchResolveResult struct {
+	Updated int      `json:"updated"`
+	Failed  int      `json:"failed"`
+	IDs     []string `json:"ids"`
+}
+
 type claimStore struct {
 	mu     sync.RWMutex
 	path   string
@@ -82,6 +101,7 @@ func main() {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/claims", store.claimsHandler)
+	mux.HandleFunc("/api/claims/batch-resolve", store.batchResolveHandler)
 	mux.HandleFunc("/api/claims/", store.claimHandler)
 
 	frontendDir := filepath.Clean(filepath.Join(baseDir, "..", "frontend"))
@@ -129,6 +149,100 @@ func (s *claimStore) claimsHandler(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 	}
+}
+
+func (s *claimStore) batchResolveHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+
+	var req batchResolveRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json body")
+		return
+	}
+
+	globalStatus := normalizeKey(req.Status)
+	globalNote := strings.TrimSpace(req.HandlerNote)
+	globalApproved := req.ApprovedAmount
+
+	if len(req.Items) == 0 {
+		writeError(w, http.StatusBadRequest, "items is required and must not be empty")
+		return
+	}
+
+	if globalStatus != "" && !validStatuses[globalStatus] {
+		writeError(w, http.StatusBadRequest, "invalid status")
+		return
+	}
+	if globalStatus == "pending" {
+		writeError(w, http.StatusBadRequest, "status must be approved, rejected, or more_info")
+		return
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	updated := 0
+	failed := 0
+	var updatedIDs []string
+	now := time.Now().Format(time.RFC3339)
+
+	for _, item := range req.Items {
+		id := strings.TrimSpace(item.ID)
+		if id == "" {
+			failed++
+			continue
+		}
+
+		status := normalizeKey(item.Status)
+		if status == "" {
+			status = globalStatus
+		}
+		if !validStatuses[status] || status == "pending" {
+			failed++
+			continue
+		}
+
+		approved := item.ApprovedAmount
+		if approved == 0 && status == "approved" {
+			approved = globalApproved
+		}
+		if status != "approved" {
+			approved = 0
+		}
+
+		note := globalNote
+
+		found := false
+		for i := range s.claims {
+			if s.claims[i].ID == id {
+				s.claims[i].Status = status
+				s.claims[i].ApprovedAmount = approved
+				s.claims[i].HandlerNote = note
+				s.claims[i].UpdatedAt = now
+				updated++
+				updatedIDs = append(updatedIDs, id)
+				found = true
+				break
+			}
+		}
+		if !found {
+			failed++
+		}
+	}
+
+	if err := s.saveLocked(); err != nil {
+		writeError(w, http.StatusInternalServerError, "save claim failed")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, batchResolveResult{
+		Updated: updated,
+		Failed:  failed,
+		IDs:     updatedIDs,
+	})
 }
 
 func (s *claimStore) claimHandler(w http.ResponseWriter, r *http.Request) {

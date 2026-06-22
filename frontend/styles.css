@@ -285,6 +285,108 @@ textarea:focus {
   padding: 14px;
 }
 
+.batch-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--line);
+  background: #f5faf8;
+  flex-wrap: wrap;
+}
+
+.batch-bar[hidden] {
+  display: none;
+}
+
+.select-all-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.select-all-wrap input[type="checkbox"] {
+  width: auto;
+  height: auto;
+  margin: 0;
+  cursor: pointer;
+}
+
+.batch-selected-info {
+  color: var(--accent-dark);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.batch-selected-info strong {
+  font-size: 15px;
+}
+
+.batch-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.batch-actions select,
+.batch-actions input[type="number"],
+.batch-actions input[type="text"] {
+  height: 34px;
+  padding: 0 10px;
+  font-size: 13px;
+}
+
+.batch-actions input[type="text"] {
+  min-width: 180px;
+}
+
+.batch-action-btn {
+  min-height: 34px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--accent);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.batch-action-btn:hover:not(:disabled) {
+  background: var(--accent-dark);
+}
+
+.batch-action-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.claim-select {
+  display: flex;
+  align-items: flex-start;
+  padding: 4px 6px 0 0;
+  cursor: pointer;
+}
+
+.claim-select input[type="checkbox"] {
+  width: auto;
+  height: auto;
+  margin: 0;
+  cursor: pointer;
+}
+
+.claim-info {
+  flex: 1;
+  min-width: 0;
+}
+
 .claim-item {
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -430,6 +532,21 @@ textarea:focus {
 
   .amount-block {
     text-align: left;
+  }
+
+  .batch-bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .batch-actions {
+    margin-left: 0;
+    width: 100%;
+  }
+
+  .batch-actions input[type="text"] {
+    flex: 1;
+    min-width: 0;
   }
 }
 
