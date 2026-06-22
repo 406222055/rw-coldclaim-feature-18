@@ -22,6 +22,68 @@ const state = {
   selectedIds: new Set(),
 };
 
+const AMOUNT = {
+  minRequested: 0.01,
+  maxRequested: 100000,
+  minApproved: 0,
+  maxApproved: 100000,
+  maxDecimals: 2,
+};
+
+function parseMoney(raw) {
+  if (raw === null || raw === undefined || raw === "") return null;
+  if (typeof raw === "number") {
+    return Number.isFinite(raw) ? raw : null;
+  }
+  const n = Number(String(raw).trim());
+  return Number.isFinite(n) ? n : null;
+}
+
+function toFixedMoney(value) {
+  const n = parseMoney(value);
+  if (n === null) return 0;
+  const factor = Math.pow(10, AMOUNT.maxDecimals);
+  return Math.round(n * factor) / factor;
+}
+
+function clampMoney(value, min, max) {
+  const n = parseMoney(value);
+  if (n === null) return min;
+  if (n < min) return min;
+  if (n > max) return max;
+  return n;
+}
+
+function validateRequestedAmount(value) {
+  const n = parseMoney(value);
+  if (n === null) return { valid: false, error: "请输入有效的金额数字。" };
+  if (Number.isNaN(n) || !Number.isFinite(n)) return { valid: false, error: "金额格式不正确。" };
+  if (n < AMOUNT.minRequested) return { valid: false, error: `申诉金额不能小于 ${formatMoney(AMOUNT.minRequested)}。" };
+  if (n > AMOUNT.maxRequested) return { valid: false, error: `申诉金额不能大于 ${formatMoney(AMOUNT.maxRequested)}。" };
+  const factor = Math.pow(10, AMOUNT.maxDecimals);
+  if (Math.abs(Math.round(n * factor) / factor - n) > 1e-9) {
+    return { valid: false, error: `金额最多保留 ${AMOUNT.maxDecimals} 位小数。` };
+  }
+  return { valid: true, value: n };
+}
+
+function validateApprovedAmount(value, requestedAmount) {
+  const n = parseMoney(value);
+  if (n === null) return { valid: false, error: "请输入有效的赔付金额。" };
+  if (Number.isNaN(n) || !Number.isFinite(n)) return { valid: false, error: "赔付金额格式不正确。" };
+  if (n < AMOUNT.minApproved) return { valid: false, error: `赔付金额不能小于 ${formatMoney(AMOUNT.minApproved)}。" };
+  if (n > AMOUNT.maxApproved) return { valid: false, error: `赔付金额不能大于 ${formatMoney(AMOUNT.maxApproved)}。" };
+  const factor = Math.pow(10, AMOUNT.maxDecimals);
+  if (Math.abs(Math.round(n * factor) / factor - n) > 1e-9) {
+    return { valid: false, error: `赔付金额最多保留 ${AMOUNT.maxDecimals} 位小数。` };
+  }
+  const req = parseMoney(requestedAmount);
+  if (req !== null && n > req) {
+    return { valid: false, error: "赔付金额不能超过申诉金额。" };
+  }
+  return { valid: true, value: n };
+}
+
 const claimForm = document.querySelector("#claimForm");
 const formMessage = document.querySelector("#formMessage");
 const claimList = document.querySelector("#claimList");
@@ -42,13 +104,20 @@ const batchResolveBtn = document.querySelector("#batchResolveBtn");
 claimForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   const form = new FormData(claimForm);
+  const requestedAmountRaw = form.get("requestedAmount");
+  const requestedCheck = validateRequestedAmount(requestedAmountRaw);
+  if (!requestedCheck.valid) {
+    setMessage(requestedCheck.error, "error");
+    return;
+  }
+
   const payload = {
     shipmentNo: form.get("shipmentNo"),
     storeName: form.get("storeName"),
     contactName: form.get("contactName"),
     eventType: form.get("eventType"),
     temperatureCelsius: Number(form.get("temperatureCelsius")),
-    requestedAmount: Number(form.get("requestedAmount")),
+    requestedAmount: requestedCheck.value,
     description: form.get("description"),
   };
 
@@ -246,29 +315,48 @@ async function batchResolve() {
   const isApproved = status === "approved";
   let approvedAmount = 0;
   if (isApproved) {
-    approvedAmount = Number(batchApprovedAmount.value);
-    if (!Number.isFinite(approvedAmount) || approvedAmount <= 0) {
-      setMessage("请填写有效的统一赔付金额。", "error");
+    const globalCheck = validateApprovedAmount(batchApprovedAmount.value);
+    if (!globalCheck.valid) {
+      setMessage(globalCheck.error, "error");
       return;
     }
+    if (globalCheck.value <= 0) {
+      setMessage("请填写大于 0 的统一赔付金额。", "error");
+      return;
+    }
+    approvedAmount = globalCheck.value;
   }
 
-  const items = Array.from(state.selectedIds)
-    .map((id) => {
-      const claim = state.allClaims.find((c) => String(c?.id ?? "") === id);
-      if (!claim) return null;
-      const claimStatus = String(claim.status ?? "pending").trim() || "pending";
-      if (claimStatus !== "pending") return null;
-      return {
-        id,
-        status,
-        approvedAmount: isApproved ? approvedAmount : 0,
-      };
-    })
-    .filter(Boolean);
+  const items = [];
+  let minRequested = Infinity;
+  let pendingCount = 0;
 
-  if (items.length === 0) {
+  for (const id of state.selectedIds) {
+    const claim = state.allClaims.find((c) => String(c?.id ?? "") === String(id));
+    if (!claim) continue;
+    const claimStatus = String(claim.status ?? "pending").trim() || "pending";
+    if (claimStatus !== "pending") continue;
+    pendingCount++;
+
+    const req = parseMoney(claim.requestedAmount);
+    if (req !== null && req < minRequested) {
+      minRequested = req;
+    }
+
+    items.push({
+      id: String(id),
+      status,
+      approvedAmount: isApproved ? approvedAmount : 0,
+    });
+  }
+
+  if (pendingCount === 0) {
     setMessage("所选申请中没有待处理状态的记录。", "error");
+    return;
+  }
+
+  if (isApproved && isFinite(minRequested) && approvedAmount > minRequested) {
+    setMessage(`统一赔付金额不能超过所选申请中的最低申诉金额（${formatMoney(minRequested)}）。`, "error");
     return;
   }
 
@@ -323,15 +411,17 @@ function renderClaims() {
     const rawEventType = String(claim?.eventType ?? "temperature").trim() || "temperature";
     const eventType = Object.prototype.hasOwnProperty.call(eventLabels, rawEventType) ? rawEventType : "temperature";
     const contactName = String(claim?.contactName ?? "N/A").trim() || "N/A";
-    const requestedAmountRaw = claim?.requestedAmount;
-    const requestedAmount = Number.isFinite(Number(requestedAmountRaw)) ? Number(requestedAmountRaw) : 0;
+    const requestedAmount = toFixedMoney(
+      clampMoney(claim?.requestedAmount, AMOUNT.minRequested, AMOUNT.maxRequested)
+    );
     const description = String(claim?.description ?? "").trim();
     const rawStatus = String(claim?.status ?? "pending").trim() || "pending";
     const status = Object.prototype.hasOwnProperty.call(statusLabels, rawStatus) ? rawStatus : "pending";
     const temperatureRaw = claim?.temperatureCelsius;
     const temperatureCelsius = Number.isFinite(Number(temperatureRaw)) ? Number(temperatureRaw) : 0;
-    const approvedAmountRaw = claim?.approvedAmount;
-    const approvedAmount = Number.isFinite(Number(approvedAmountRaw)) ? Number(approvedAmountRaw) : 0;
+    const approvedAmount = toFixedMoney(
+      clampMoney(claim?.approvedAmount, AMOUNT.minApproved, AMOUNT.maxApproved)
+    );
     const handlerNote = String(claim?.handlerNote ?? "").trim();
     const createdAt = String(claim?.createdAt ?? "");
 
@@ -383,9 +473,23 @@ async function resolveClaim(event, id) {
   event.preventDefault();
   const form = event.currentTarget;
   const status = form.elements.status.value;
+  const isApproved = status === "approved";
+
+  let approvedAmount = 0;
+  if (isApproved) {
+    const claim = state.allClaims.find((c) => String(c?.id ?? "") === String(id));
+    const requestedAmount = claim?.requestedAmount;
+    const check = validateApprovedAmount(form.elements.approvedAmount.value, requestedAmount);
+    if (!check.valid) {
+      setMessage(check.error, "error");
+      return;
+    }
+    approvedAmount = check.value;
+  }
+
   const payload = {
     status,
-    approvedAmount: status === "approved" ? Number(form.elements.approvedAmount.value) : 0,
+    approvedAmount,
     handlerNote: form.elements.handlerNote.value,
   };
 
@@ -421,16 +525,6 @@ function renderSummary() {
     const s = String(claim?.status ?? "").trim();
     return s || "pending";
   };
-  const safeEventType = (claim) => {
-    const e = String(claim?.eventType ?? "").trim();
-    return e || "temperature";
-  };
-  const safeApprovedAmount = (claim) => {
-    const v = claim?.approvedAmount;
-    if (v === null || v === undefined || v === "") return 0;
-    const n = Number(v);
-    return Number.isFinite(n) ? n : 0;
-  };
 
   let pending = 0;
   let approved = 0;
@@ -455,11 +549,10 @@ function renderSummary() {
         moreInfo++;
         break;
     }
-    approvedAmount += safeApprovedAmount(claim);
-    const req = claim?.requestedAmount;
-    if (req !== null && req !== undefined && req !== "") {
-      const rn = Number(req);
-      requestedAmount += Number.isFinite(rn) ? rn : 0;
+    approvedAmount += toFixedMoney(clampMoney(claim?.approvedAmount, AMOUNT.minApproved, AMOUNT.maxApproved));
+    const req = parseMoney(claim?.requestedAmount);
+    if (req !== null) {
+      requestedAmount += toFixedMoney(clampMoney(req, AMOUNT.minRequested, AMOUNT.maxRequested));
     }
   }
 

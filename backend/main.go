@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -180,6 +181,12 @@ func (s *claimStore) batchResolveHandler(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "status must be approved, rejected, or more_info")
 		return
 	}
+	if globalStatus == "approved" {
+		if !isValidAmount(globalApproved, 0.01, 100000, false) {
+			writeError(w, http.StatusBadRequest, "global approved amount must be between 0.01 and 100000, up to 2 decimal places")
+			return
+		}
+	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -206,18 +213,37 @@ func (s *claimStore) batchResolveHandler(w http.ResponseWriter, r *http.Request)
 		}
 
 		approved := item.ApprovedAmount
-		if approved == 0 && status == "approved" {
-			approved = globalApproved
-		}
-		if status != "approved" {
+		if status == "approved" {
+			if approved == 0 {
+				approved = globalApproved
+			}
+			if !isValidAmount(approved, 0.01, 100000, false) {
+				failed++
+				continue
+			}
+		} else {
 			approved = 0
 		}
 
 		note := globalNote
+		if note == "" {
+			failed++
+			continue
+		}
 
 		found := false
 		for i := range s.claims {
 			if s.claims[i].ID == id {
+				if s.claims[i].Status != "pending" {
+					failed++
+					found = true
+					break
+				}
+				if status == "approved" && approved > s.claims[i].RequestedAmount {
+					failed++
+					found = true
+					break
+				}
 				s.claims[i].Status = status
 				s.claims[i].ApprovedAmount = approved
 				s.claims[i].HandlerNote = note
@@ -359,6 +385,10 @@ func (s *claimStore) resolveClaim(w http.ResponseWriter, r *http.Request, id str
 		if s.claims[i].ID != id {
 			continue
 		}
+		if req.Status == "approved" && req.ApprovedAmount > s.claims[i].RequestedAmount {
+			writeError(w, http.StatusBadRequest, "approved amount cannot exceed requested amount")
+			return
+		}
 		s.claims[i].Status = req.Status
 		s.claims[i].ApprovedAmount = req.ApprovedAmount
 		s.claims[i].HandlerNote = req.HandlerNote
@@ -386,11 +416,12 @@ func validateCreateRequest(req createClaimRequest) error {
 	if !validEventTypes[req.EventType] {
 		return errors.New("invalid event type")
 	}
-	if req.TemperatureCelsius < -40 || req.TemperatureCelsius > 40 {
+	if math.IsNaN(req.TemperatureCelsius) || math.IsInf(req.TemperatureCelsius, 0) ||
+		req.TemperatureCelsius < -40 || req.TemperatureCelsius > 40 {
 		return errors.New("temperature must be between -40 and 40")
 	}
-	if req.RequestedAmount <= 0 || req.RequestedAmount > 100000 {
-		return errors.New("requested amount must be between 0 and 100000")
+	if !isValidAmount(req.RequestedAmount, 0.01, 100000, false) {
+		return errors.New("requested amount must be between 0.01 and 100000, up to 2 decimal places")
 	}
 	if len(req.Description) < 8 || len(req.Description) > 500 {
 		return errors.New("description must be 8 to 500 characters")
@@ -406,12 +437,12 @@ func validateResolveRequest(req resolveClaimRequest) error {
 		return errors.New("handler note is required and must be within 300 characters")
 	}
 	if req.Status == "approved" {
-		if req.ApprovedAmount <= 0 || req.ApprovedAmount > 100000 {
-			return errors.New("approved amount must be between 0 and 100000")
+		if !isValidAmount(req.ApprovedAmount, 0.01, 100000, false) {
+			return errors.New("approved amount must be between 0.01 and 100000, up to 2 decimal places")
 		}
 		return nil
 	}
-	if req.ApprovedAmount != 0 {
+	if math.Abs(req.ApprovedAmount) > 1e-9 {
 		return errors.New("approved amount must be 0 unless approved")
 	}
 	return nil
@@ -456,6 +487,20 @@ func nextClaimID(now string, seq int) string {
 
 func normalizeKey(value string) string {
 	return strings.TrimSpace(strings.ToLower(value))
+}
+
+func isValidAmount(value float64, min, max float64, allowZero bool) bool {
+	if math.IsNaN(value) || math.IsInf(value, 0) {
+		return false
+	}
+	if value < min || value > max {
+		return false
+	}
+	if !allowZero && value == 0 {
+		return false
+	}
+	scaled := math.Round(value * 100)
+	return math.Abs(scaled/100-value) < 1e-9
 }
 
 func writeJSON(w http.ResponseWriter, status int, data any) {
