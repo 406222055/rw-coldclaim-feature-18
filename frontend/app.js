@@ -13,7 +13,12 @@ const statusLabels = {
 };
 
 const state = {
+  allClaims: [],
   claims: [],
+  filters: {
+    status: "",
+    eventType: "",
+  },
 };
 
 const claimForm = document.querySelector("#claimForm");
@@ -22,6 +27,9 @@ const claimList = document.querySelector("#claimList");
 const statusFilter = document.querySelector("#statusFilter");
 const eventFilter = document.querySelector("#eventFilter");
 const template = document.querySelector("#claimTemplate");
+const clearFiltersBtn = document.querySelector("#clearFiltersBtn");
+const summaryScope = document.querySelector("#summaryScope");
+const summaryScopeText = document.querySelector("#summaryScopeText");
 
 claimForm.addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -56,23 +64,98 @@ claimForm.addEventListener("submit", async (event) => {
   }
 });
 
-statusFilter.addEventListener("change", loadClaims);
-eventFilter.addEventListener("change", loadClaims);
+statusFilter.addEventListener("change", () => {
+  state.filters.status = statusFilter.value;
+  syncFiltersToURL();
+  applyFiltersAndRender();
+});
+
+eventFilter.addEventListener("change", () => {
+  state.filters.eventType = eventFilter.value;
+  syncFiltersToURL();
+  applyFiltersAndRender();
+});
+
+clearFiltersBtn.addEventListener("click", () => {
+  state.filters.status = "";
+  state.filters.eventType = "";
+  statusFilter.value = "";
+  eventFilter.value = "";
+  syncFiltersToURL();
+  applyFiltersAndRender();
+});
+
+window.addEventListener("popstate", () => {
+  readFiltersFromURL();
+  applyFiltersAndRender();
+});
+
+function readFiltersFromURL() {
+  const params = new URLSearchParams(window.location.search);
+  state.filters.status = params.get("status") || "";
+  state.filters.eventType = params.get("eventType") || "";
+  statusFilter.value = state.filters.status;
+  eventFilter.value = state.filters.eventType;
+}
+
+function syncFiltersToURL() {
+  const params = new URLSearchParams();
+  if (state.filters.status) params.set("status", state.filters.status);
+  if (state.filters.eventType) params.set("eventType", state.filters.eventType);
+  const query = params.toString();
+  const newURL = query
+    ? `${window.location.pathname}?${query}`
+    : window.location.pathname;
+  window.history.replaceState({}, "", newURL);
+}
+
+function applyFiltersAndRender() {
+  const hasStatusFilter = Boolean(state.filters.status);
+  const hasEventTypeFilter = Boolean(state.filters.eventType);
+
+  state.claims = state.allClaims.filter((claim) => {
+    const claimStatus = String(claim.status ?? "").trim();
+    const claimEventType = String(claim.eventType ?? "").trim();
+    if (hasStatusFilter && claimStatus !== state.filters.status) {
+      return false;
+    }
+    if (hasEventTypeFilter && claimEventType !== state.filters.eventType) {
+      return false;
+    }
+    return true;
+  });
+
+  renderClaims();
+  renderSummary();
+  renderSummaryScope();
+}
+
+function renderSummaryScope() {
+  const parts = [];
+  if (state.filters.status) {
+    parts.push(`状态：${statusLabels[state.filters.status] || state.filters.status}`);
+  }
+  if (state.filters.eventType) {
+    parts.push(`异常：${eventLabels[state.filters.eventType] || state.filters.eventType}`);
+  }
+  if (parts.length > 0) {
+    summaryScopeText.textContent = `当前筛选（${parts.join(" · ")}）· 共 ${state.allClaims.length} 条`;
+    summaryScope.hidden = false;
+  } else {
+    summaryScope.hidden = true;
+    summaryScopeText.textContent = "";
+  }
+}
 
 async function loadClaims() {
-  const query = new URLSearchParams();
-  if (statusFilter.value) query.set("status", statusFilter.value);
-  if (eventFilter.value) query.set("eventType", eventFilter.value);
-
   try {
-    const response = await fetch(`/api/claims?${query.toString()}`);
+    const response = await fetch("/api/claims");
     const result = await response.json();
     if (!response.ok) {
       throw new Error(result.error || "读取失败");
     }
-    state.claims = result;
-    renderClaims();
-    renderSummary();
+    state.allClaims = result;
+    applyFiltersAndRender();
   } catch (error) {
     claimList.innerHTML = `<div class="empty">${escapeHTML(error.message)}</div>`;
   }
@@ -83,32 +166,51 @@ function renderClaims() {
   if (state.claims.length === 0) {
     const empty = document.createElement("div");
     empty.className = "empty";
-    empty.textContent = "暂无符合条件的赔付申请";
+    empty.textContent = state.filters.status || state.filters.eventType
+      ? "当前筛选条件下无匹配的赔付申请"
+      : "暂无赔付申请";
     claimList.append(empty);
     return;
   }
 
   state.claims.forEach((claim) => {
     const node = template.content.firstElementChild.cloneNode(true);
-    node.querySelector("h3").textContent = `${claim.shipmentNo} · ${claim.storeName}`;
-    node.querySelector(".meta").textContent = `${eventLabels[claim.eventType]} · ${claim.contactName} · ${formatTime(claim.createdAt)}`;
-    node.querySelector(".amount-block strong").textContent = formatMoney(claim.requestedAmount);
-    node.querySelector(".description").textContent = claim.description;
+    const shipmentNo = String(claim?.shipmentNo ?? "N/A").trim() || "N/A";
+    const storeName = String(claim?.storeName ?? "N/A").trim() || "N/A";
+    const rawEventType = String(claim?.eventType ?? "temperature").trim() || "temperature";
+    const eventType = Object.prototype.hasOwnProperty.call(eventLabels, rawEventType) ? rawEventType : "temperature";
+    const contactName = String(claim?.contactName ?? "N/A").trim() || "N/A";
+    const requestedAmountRaw = claim?.requestedAmount;
+    const requestedAmount = Number.isFinite(Number(requestedAmountRaw)) ? Number(requestedAmountRaw) : 0;
+    const description = String(claim?.description ?? "").trim();
+    const rawStatus = String(claim?.status ?? "pending").trim() || "pending";
+    const status = Object.prototype.hasOwnProperty.call(statusLabels, rawStatus) ? rawStatus : "pending";
+    const temperatureRaw = claim?.temperatureCelsius;
+    const temperatureCelsius = Number.isFinite(Number(temperatureRaw)) ? Number(temperatureRaw) : 0;
+    const approvedAmountRaw = claim?.approvedAmount;
+    const approvedAmount = Number.isFinite(Number(approvedAmountRaw)) ? Number(approvedAmountRaw) : 0;
+    const handlerNote = String(claim?.handlerNote ?? "").trim();
+    const createdAt = String(claim?.createdAt ?? "");
 
-    const status = node.querySelector(".status-pill");
-    status.textContent = statusLabels[claim.status];
-    status.classList.add(`status-${claim.status}`);
+    node.querySelector("h3").textContent = `${shipmentNo} · ${storeName}`;
+    node.querySelector(".meta").textContent = `${eventLabels[eventType] || eventType} · ${contactName} · ${formatTime(createdAt)}`;
+    node.querySelector(".amount-block strong").textContent = formatMoney(requestedAmount);
+    node.querySelector(".description").textContent = description;
+
+    const statusPill = node.querySelector(".status-pill");
+    statusPill.textContent = statusLabels[status] || status;
+    statusPill.classList.add(`status-${status}`);
 
     const details = node.querySelector(".details");
     details.append(
-      detailItem("到货温度", `${claim.temperatureCelsius.toFixed(1)} C`),
-      detailItem("处理状态", statusLabels[claim.status]),
-      detailItem("赔付金额", formatMoney(claim.approvedAmount)),
-      detailItem("处理说明", claim.handlerNote || "未处理")
+      detailItem("到货温度", `${temperatureCelsius.toFixed(1)} C`),
+      detailItem("处理状态", statusLabels[status] || status),
+      detailItem("赔付金额", formatMoney(approvedAmount)),
+      detailItem("处理说明", handlerNote || "未处理")
     );
 
     const resolveForm = node.querySelector(".resolve-form");
-    if (claim.status !== "pending") {
+    if (status !== "pending") {
       resolveForm.hidden = true;
     } else {
       resolveForm.addEventListener("submit", (event) => resolveClaim(event, claim.id));
@@ -157,12 +259,65 @@ function syncApprovedAmount(form) {
 }
 
 function renderSummary() {
-  const allClaims = state.claims;
-  const pending = allClaims.filter((claim) => claim.status === "pending").length;
-  const approvedAmount = allClaims.reduce((sum, claim) => sum + claim.approvedAmount, 0);
-  document.querySelector("#totalCount").textContent = String(allClaims.length);
+  const visibleClaims = state.claims;
+  const safeClaimStatus = (claim) => {
+    const s = String(claim?.status ?? "").trim();
+    return s || "pending";
+  };
+  const safeEventType = (claim) => {
+    const e = String(claim?.eventType ?? "").trim();
+    return e || "temperature";
+  };
+  const safeApprovedAmount = (claim) => {
+    const v = claim?.approvedAmount;
+    if (v === null || v === undefined || v === "") return 0;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : 0;
+  };
+
+  let pending = 0;
+  let approved = 0;
+  let rejected = 0;
+  let moreInfo = 0;
+  let approvedAmount = 0;
+  let requestedAmount = 0;
+
+  for (const claim of visibleClaims) {
+    const status = safeClaimStatus(claim);
+    switch (status) {
+      case "pending":
+        pending++;
+        break;
+      case "approved":
+        approved++;
+        break;
+      case "rejected":
+        rejected++;
+        break;
+      case "more_info":
+        moreInfo++;
+        break;
+    }
+    approvedAmount += safeApprovedAmount(claim);
+    const req = claim?.requestedAmount;
+    if (req !== null && req !== undefined && req !== "") {
+      const rn = Number(req);
+      requestedAmount += Number.isFinite(rn) ? rn : 0;
+    }
+  }
+
+  const totalCount = visibleClaims.length;
+
+  document.querySelector("#totalCount").textContent = String(totalCount);
   document.querySelector("#pendingCount").textContent = String(pending);
   document.querySelector("#approvedAmount").textContent = formatMoney(approvedAmount);
+
+  const counters = document.querySelectorAll(".summary > div");
+  if (state.filters.status || state.filters.eventType) {
+    counters.forEach((c) => c.classList.add("filtered"));
+  } else {
+    counters.forEach((c) => c.classList.remove("filtered"));
+  }
 }
 
 function detailItem(label, value) {
@@ -210,4 +365,5 @@ function escapeHTML(value) {
   });
 }
 
+readFiltersFromURL();
 loadClaims();
