@@ -90,11 +90,10 @@ type claimStore struct {
 }
 
 func main() {
-	exePath, err := os.Executable()
+	baseDir, err := os.Getwd()
 	if err != nil {
 		log.Fatal(err)
 	}
-	baseDir := filepath.Dir(exePath)
 	store, err := newClaimStore(filepath.Join(baseDir, "data", "claims.json"))
 	if err != nil {
 		log.Fatal(err)

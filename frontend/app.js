@@ -30,6 +30,25 @@ const AMOUNT = {
   maxDecimals: 2,
 };
 
+function formatMoney(value) {
+  return new Intl.NumberFormat("zh-CN", {
+    style: "currency",
+    currency: "CNY",
+    maximumFractionDigits: 2,
+  }).format(value || 0);
+}
+
+function formatTime(value) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return new Intl.DateTimeFormat("zh-CN", {
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(date);
+}
+
 function parseMoney(raw) {
   if (raw === null || raw === undefined || raw === "") return null;
   if (typeof raw === "number") {
@@ -58,8 +77,8 @@ function validateRequestedAmount(value) {
   const n = parseMoney(value);
   if (n === null) return { valid: false, error: "请输入有效的金额数字。" };
   if (Number.isNaN(n) || !Number.isFinite(n)) return { valid: false, error: "金额格式不正确。" };
-  if (n < AMOUNT.minRequested) return { valid: false, error: `申诉金额不能小于 ${formatMoney(AMOUNT.minRequested)}。" };
-  if (n > AMOUNT.maxRequested) return { valid: false, error: `申诉金额不能大于 ${formatMoney(AMOUNT.maxRequested)}。" };
+  if (n < AMOUNT.minRequested) return { valid: false, error: `申诉金额不能小于 ${formatMoney(AMOUNT.minRequested)}。` };
+  if (n > AMOUNT.maxRequested) return { valid: false, error: `申诉金额不能大于 ${formatMoney(AMOUNT.maxRequested)}。` };
   const factor = Math.pow(10, AMOUNT.maxDecimals);
   if (Math.abs(Math.round(n * factor) / factor - n) > 1e-9) {
     return { valid: false, error: `金额最多保留 ${AMOUNT.maxDecimals} 位小数。` };
@@ -71,8 +90,8 @@ function validateApprovedAmount(value, requestedAmount) {
   const n = parseMoney(value);
   if (n === null) return { valid: false, error: "请输入有效的赔付金额。" };
   if (Number.isNaN(n) || !Number.isFinite(n)) return { valid: false, error: "赔付金额格式不正确。" };
-  if (n < AMOUNT.minApproved) return { valid: false, error: `赔付金额不能小于 ${formatMoney(AMOUNT.minApproved)}。" };
-  if (n > AMOUNT.maxApproved) return { valid: false, error: `赔付金额不能大于 ${formatMoney(AMOUNT.maxApproved)}。" };
+  if (n < AMOUNT.minApproved) return { valid: false, error: `赔付金额不能小于 ${formatMoney(AMOUNT.minApproved)}。` };
+  if (n > AMOUNT.maxApproved) return { valid: false, error: `赔付金额不能大于 ${formatMoney(AMOUNT.maxApproved)}。` };
   const factor = Math.pow(10, AMOUNT.maxDecimals);
   if (Math.abs(Math.round(n * factor) / factor - n) > 1e-9) {
     return { valid: false, error: `赔付金额最多保留 ${AMOUNT.maxDecimals} 位小数。` };
@@ -84,24 +103,34 @@ function validateApprovedAmount(value, requestedAmount) {
   return { valid: true, value: n };
 }
 
-const claimForm = document.querySelector("#claimForm");
-const formMessage = document.querySelector("#formMessage");
-const claimList = document.querySelector("#claimList");
-const statusFilter = document.querySelector("#statusFilter");
-const eventFilter = document.querySelector("#eventFilter");
-const template = document.querySelector("#claimTemplate");
-const clearFiltersBtn = document.querySelector("#clearFiltersBtn");
-const summaryScope = document.querySelector("#summaryScope");
-const summaryScopeText = document.querySelector("#summaryScopeText");
-const batchBar = document.querySelector("#batchBar");
-const selectAllCheckbox = document.querySelector("#selectAllCheckbox");
-const selectedCountEl = document.querySelector("#selectedCount");
-const batchStatus = document.querySelector("#batchStatus");
-const batchApprovedAmount = document.querySelector("#batchApprovedAmount");
-const batchHandlerNote = document.querySelector("#batchHandlerNote");
-const batchResolveBtn = document.querySelector("#batchResolveBtn");
+function $sel(selector) {
+  return document.querySelector(selector);
+}
 
-claimForm.addEventListener("submit", async (event) => {
+function on(element, event, handler) {
+  if (element && element.addEventListener) {
+    element.addEventListener(event, handler);
+  }
+}
+
+const claimForm = $sel("#claimForm");
+const formMessage = $sel("#formMessage");
+const claimList = $sel("#claimList");
+const statusFilter = $sel("#statusFilter");
+const eventFilter = $sel("#eventFilter");
+const template = $sel("#claimTemplate");
+const clearFiltersBtn = $sel("#clearFiltersBtn");
+const summaryScope = $sel("#summaryScope");
+const summaryScopeText = $sel("#summaryScopeText");
+const batchBar = $sel("#batchBar");
+const selectAllCheckbox = $sel("#selectAllCheckbox");
+const selectedCountEl = $sel("#selectedCount");
+const batchStatus = $sel("#batchStatus");
+const batchApprovedAmount = $sel("#batchApprovedAmount");
+const batchHandlerNote = $sel("#batchHandlerNote");
+const batchResolveBtn = $sel("#batchResolveBtn");
+
+on(claimForm, "submit", async (event) => {
   event.preventDefault();
   const form = new FormData(claimForm);
   const requestedAmountRaw = form.get("requestedAmount");
@@ -133,7 +162,9 @@ claimForm.addEventListener("submit", async (event) => {
       throw new Error(result.error || "提交失败");
     }
     claimForm.reset();
-    claimForm.elements.temperatureCelsius.value = "8.5";
+    if (claimForm.elements.temperatureCelsius) {
+      claimForm.elements.temperatureCelsius.value = "8.5";
+    }
     setMessage("赔付申请已创建。", "success");
     await loadClaims();
   } catch (error) {
@@ -141,29 +172,29 @@ claimForm.addEventListener("submit", async (event) => {
   }
 });
 
-statusFilter.addEventListener("change", () => {
+on(statusFilter, "change", () => {
   state.filters.status = statusFilter.value;
   syncFiltersToURL();
   applyFiltersAndRender();
 });
 
-eventFilter.addEventListener("change", () => {
+on(eventFilter, "change", () => {
   state.filters.eventType = eventFilter.value;
   syncFiltersToURL();
   applyFiltersAndRender();
 });
 
-clearFiltersBtn.addEventListener("click", () => {
+on(clearFiltersBtn, "click", () => {
   state.filters.status = "";
   state.filters.eventType = "";
-  statusFilter.value = "";
-  eventFilter.value = "";
+  if (statusFilter) statusFilter.value = "";
+  if (eventFilter) eventFilter.value = "";
   syncFiltersToURL();
   state.selectedIds.clear();
   applyFiltersAndRender();
 });
 
-selectAllCheckbox.addEventListener("change", () => {
+on(selectAllCheckbox, "change", () => {
   const checked = selectAllCheckbox.checked;
   state.claims.forEach((claim) => {
     if (claim && claim.id) {
@@ -178,16 +209,18 @@ selectAllCheckbox.addEventListener("change", () => {
   updateBatchBar();
 });
 
-batchResolveBtn.addEventListener("click", () => {
+on(batchResolveBtn, "click", () => {
   batchResolve();
 });
 
-batchStatus.addEventListener("change", () => {
+on(batchStatus, "change", () => {
   const isApproved = batchStatus.value === "approved";
-  batchApprovedAmount.disabled = !isApproved;
-  batchApprovedAmount.required = isApproved;
-  if (!isApproved) {
-    batchApprovedAmount.value = "";
+  if (batchApprovedAmount) {
+    batchApprovedAmount.disabled = !isApproved;
+    batchApprovedAmount.required = isApproved;
+    if (!isApproved) {
+      batchApprovedAmount.value = "";
+    }
   }
 });
 
@@ -200,8 +233,8 @@ function readFiltersFromURL() {
   const params = new URLSearchParams(window.location.search);
   state.filters.status = params.get("status") || "";
   state.filters.eventType = params.get("eventType") || "";
-  statusFilter.value = state.filters.status;
-  eventFilter.value = state.filters.eventType;
+  if (statusFilter) statusFilter.value = state.filters.status;
+  if (eventFilter) eventFilter.value = state.filters.eventType;
 }
 
 function syncFiltersToURL() {
@@ -238,6 +271,7 @@ function applyFiltersAndRender() {
 }
 
 function renderSummaryScope() {
+  if (!summaryScope || !summaryScopeText) return;
   const parts = [];
   if (state.filters.status) {
     parts.push(`状态：${statusLabels[state.filters.status] || state.filters.status}`);
@@ -267,11 +301,14 @@ async function loadClaims() {
     state.selectedIds = new Set(existingIds.filter((id) => validIds.has(id)));
     applyFiltersAndRender();
   } catch (error) {
-    claimList.innerHTML = `<div class="empty">${escapeHTML(error.message)}</div>`;
+    if (claimList) {
+      claimList.innerHTML = `<div class="empty">${escapeHTML(error.message)}</div>`;
+    }
   }
 }
 
 function updateBatchBar() {
+  if (!batchBar || !selectAllCheckbox || !selectedCountEl || !batchResolveBtn) return;
   const visibleCount = state.claims.length;
   const visiblePendingCount = state.claims.filter(
     (c) => (String(c?.status ?? "pending").trim() || "pending") === "pending"
@@ -360,7 +397,7 @@ async function batchResolve() {
     return;
   }
 
-  batchResolveBtn.disabled = true;
+  if (batchResolveBtn) batchResolveBtn.disabled = true;
   setMessage("正在批量处理...", "");
 
   try {
@@ -380,18 +417,19 @@ async function batchResolve() {
     }
 
     setMessage(`批量处理完成：成功 ${result.updated} 条，失败 ${result.failed} 条。`, "success");
-    batchHandlerNote.value = "";
-    batchApprovedAmount.value = "";
+    if (batchHandlerNote) batchHandlerNote.value = "";
+    if (batchApprovedAmount) batchApprovedAmount.value = "";
     state.selectedIds.clear();
     await loadClaims();
   } catch (error) {
     setMessage(error.message, "error");
   } finally {
-    batchResolveBtn.disabled = false;
+    if (batchResolveBtn) batchResolveBtn.disabled = false;
   }
 }
 
 function renderClaims() {
+  if (!claimList || !template) return;
   claimList.replaceChildren();
   if (state.claims.length === 0) {
     const empty = document.createElement("div");
@@ -429,7 +467,7 @@ function renderClaims() {
     if (checkbox) {
       checkbox.dataset.claimId = claimId;
       checkbox.checked = state.selectedIds.has(claimId);
-      checkbox.addEventListener("change", (e) => {
+      on(checkbox, "change", (e) => {
         if (e.target.checked) {
           state.selectedIds.add(claimId);
         } else {
@@ -439,33 +477,44 @@ function renderClaims() {
       });
     }
 
-    node.querySelector("h3").textContent = `${shipmentNo} · ${storeName}`;
-    node.querySelector(".meta").textContent = `${eventLabels[eventType] || eventType} · ${contactName} · ${formatTime(createdAt)}`;
-    node.querySelector(".amount-block strong").textContent = formatMoney(requestedAmount);
-    node.querySelector(".description").textContent = description;
+    const h3 = node.querySelector("h3");
+    if (h3) h3.textContent = `${shipmentNo} · ${storeName}`;
+    const meta = node.querySelector(".meta");
+    if (meta) meta.textContent = `${eventLabels[eventType] || eventType} · ${contactName} · ${formatTime(createdAt)}`;
+    const amountStrong = node.querySelector(".amount-block strong");
+    if (amountStrong) amountStrong.textContent = formatMoney(requestedAmount);
+    const desc = node.querySelector(".description");
+    if (desc) desc.textContent = description;
 
     const statusPill = node.querySelector(".status-pill");
-    statusPill.textContent = statusLabels[status] || status;
-    statusPill.classList.add(`status-${status}`);
-
-    const details = node.querySelector(".details");
-    details.append(
-      detailItem("到货温度", `${temperatureCelsius.toFixed(1)} C`),
-      detailItem("处理状态", statusLabels[status] || status),
-      detailItem("赔付金额", formatMoney(approvedAmount)),
-      detailItem("处理说明", handlerNote || "未处理")
-    );
-
-    const resolveForm = node.querySelector(".resolve-form");
-    if (status !== "pending") {
-      resolveForm.hidden = true;
-    } else {
-      resolveForm.addEventListener("submit", (event) => resolveClaim(event, claim.id));
-      resolveForm.elements.status.addEventListener("change", () => syncApprovedAmount(resolveForm));
-      syncApprovedAmount(resolveForm);
+    if (statusPill) {
+      statusPill.textContent = statusLabels[status] || status;
+      statusPill.classList.add(`status-${status}`);
     }
 
-    claimList.append(node);
+    const details = node.querySelector(".details");
+    if (details) {
+      details.append(
+        detailItem("到货温度", `${temperatureCelsius.toFixed(1)} C`),
+        detailItem("处理状态", statusLabels[status] || status),
+        detailItem("赔付金额", formatMoney(approvedAmount)),
+        detailItem("处理说明", handlerNote || "未处理")
+      );
+    }
+
+    const resolveForm = node.querySelector(".resolve-form");
+    if (resolveForm) {
+      if (status !== "pending") {
+        resolveForm.hidden = true;
+      } else {
+        on(resolveForm, "submit", (event) => resolveClaim(event, claim.id));
+        const statusSelect = resolveForm.elements.status;
+        on(statusSelect, "change", () => syncApprovedAmount(resolveForm));
+        syncApprovedAmount(resolveForm);
+      }
+    }
+
+    if (claimList) claimList.append(node);
   });
 }
 
@@ -511,15 +560,24 @@ async function resolveClaim(event, id) {
 }
 
 function syncApprovedAmount(form) {
-  const approved = form.elements.status.value === "approved";
-  form.elements.approvedAmount.disabled = !approved;
-  form.elements.approvedAmount.required = approved;
-  if (!approved) {
-    form.elements.approvedAmount.value = "";
+  if (!form || !form.elements) return;
+  const approved = form.elements.status && form.elements.status.value === "approved";
+  const approvedInput = form.elements.approvedAmount;
+  if (approvedInput) {
+    approvedInput.disabled = !approved;
+    approvedInput.required = approved;
+    if (!approved) {
+      approvedInput.value = "";
+    }
   }
 }
 
 function renderSummary() {
+  const totalCountEl = document.querySelector("#totalCount");
+  const pendingCountEl = document.querySelector("#pendingCount");
+  const approvedAmountEl = document.querySelector("#approvedAmount");
+  if (!totalCountEl || !pendingCountEl || !approvedAmountEl) return;
+
   const visibleClaims = state.claims;
   const safeClaimStatus = (claim) => {
     const s = String(claim?.status ?? "").trim();
@@ -558,9 +616,9 @@ function renderSummary() {
 
   const totalCount = visibleClaims.length;
 
-  document.querySelector("#totalCount").textContent = String(totalCount);
-  document.querySelector("#pendingCount").textContent = String(pending);
-  document.querySelector("#approvedAmount").textContent = formatMoney(approvedAmount);
+  totalCountEl.textContent = String(totalCount);
+  pendingCountEl.textContent = String(pending);
+  approvedAmountEl.textContent = formatMoney(approvedAmount);
 
   const counters = document.querySelectorAll(".summary > div");
   if (state.filters.status || state.filters.eventType) {
@@ -578,28 +636,11 @@ function detailItem(label, value) {
   return item;
 }
 
-function formatMoney(value) {
-  return new Intl.NumberFormat("zh-CN", {
-    style: "currency",
-    currency: "CNY",
-    maximumFractionDigits: 2,
-  }).format(value || 0);
-}
-
-function formatTime(value) {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat("zh-CN", {
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(date);
-}
-
 function setMessage(text, type) {
-  formMessage.textContent = text;
-  formMessage.className = `message ${type || ""}`.trim();
+  if (formMessage) {
+    formMessage.textContent = text || "";
+    formMessage.className = `message ${type || ""}`.trim();
+  }
 }
 
 function escapeHTML(value) {
